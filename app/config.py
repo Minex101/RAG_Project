@@ -38,11 +38,11 @@ EMBEDDING_MODEL = "BAAI/bge-base-en-v1.5"  # 768 dimensions
 
 # Pinecone
 INDEX_NAME = "industry-rag-knowledge-base"
-NAMESPACE = "sec-filings-768"
+NAMESPACE = "sec-filings"
 
 # Groq LLM 
 LLM_MODEL = "openai/gpt-oss-20b"
 LLM_TEMPERATURE = 0
 
 # Finance
-TICKER = "AAPL"
+TICKERS = ["AAPL", "MSFT", "NVDA", "AMZN", "JPM"]
