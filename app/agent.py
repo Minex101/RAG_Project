@@ -151,10 +151,17 @@ def grade_kb_evidence(state: AgentState):
 
     return {"kb_grade": grade.grade}
 
-def decide_after_kb_grader(state: AgentState) -> Literal["generate_from_kb", "search_web"]:
+def decide_after_kb_grader(state: AgentState) -> Literal["generate_from_kb", "widen_search", "search_web"]:
     if state["kb_grade"] == "good":
         return "generate_from_kb"
+    if state["section"] != "any": # try searching all the sections
+        return "widen_search"
     return "search_web"
+
+# -- NODE 4: Widen Search --
+def widen_search(state: AgentState):
+    print("[Widen Search] Section", state["section"], "was weak, searching all sections\n")
+    return {"section": "any"}
 
 # -- NODE 4: Tavily Web Search --
 
@@ -369,6 +376,7 @@ workflow = StateGraph(AgentState)
 workflow.add_node("route_question", route_question)
 workflow.add_node("retrieve_kb", retrieve_kb)
 workflow.add_node("grade_kb_evidence", grade_kb_evidence)
+workflow.add_node("widen_search", widen_search)
 workflow.add_node("search_web", search_web)
 workflow.add_node("grade_web_evidence", grade_web_evidence)
 workflow.add_node("rewrite_query", rewrite_query)
@@ -396,6 +404,7 @@ workflow.add_conditional_edges(
     decide_after_kb_grader,
     {
         "generate_from_kb": "generate_from_kb",
+        "widen_search": "widen_search",
         "search_web": "search_web",
     },
 )
@@ -415,6 +424,7 @@ workflow.add_conditional_edges(
 workflow.add_node("ask_which_company", ask_which_company)
 
 workflow.add_edge("rewrite_query", "retrieve_kb")
+workflow.add_edge("widen_search", "retrieve_kb")
 workflow.add_edge("generate_from_kb", END)
 workflow.add_edge("generate_from_web", END)
 workflow.add_edge("direct_answer", END)
