@@ -45,4 +45,4 @@ LLM_MODEL = "openai/gpt-oss-20b"
 LLM_TEMPERATURE = 0
 
 # Finance
-TICKERS = ["AAPL", "MSFT", "NVDA", "AMZN", "JPM"]
+TICKERS = ["AAPL", "MSFT", "NVDA"]

@@ -1,10 +1,13 @@
 from typing import List, Literal, TypedDict
 from pydantic import BaseModel, Field
 from langchain_core.documents import Document 
-from langchain_core.messages import HumanMessage
 from langgraph.graph import StateGraph, START, END
 
 from app.components import llm, get_retriever, web_search
+from app.config import TICKERS
+
+# --
+
 
 class RouteDecision(BaseModel):
     route: Literal["kb", "direct"] = Field(
@@ -12,6 +15,7 @@ class RouteDecision(BaseModel):
         )
     section: Literal["Item 1", "Item 1A", "Item 1C", "Item 2", "Item 3",
                      "Item 5", "Item 7", "Item 7A", "Item 8", "any"] = "any"
+    tickers: List[str] = []
 
 class EvidenceGrade(BaseModel):
     grade: Literal["good", "weak"] = Field(
@@ -22,6 +26,7 @@ class AgentState(TypedDict):
     question: str
     current_query: str
     kb_docs: List[Document]
+    tickers: List[str]
     web_results: str
     kb_grade: str
     web_grade: str
@@ -29,6 +34,7 @@ class AgentState(TypedDict):
     source_used: str
     retry_count: int
     section: str
+    
 
 # -- Nodes --
 # -- NODE 1: Route Question --
@@ -54,40 +60,56 @@ def route_question(state: AgentState):
         - "Item 7A": interest rate and currency risk
         - "any": unclear, or covers several sections
 
+        Also list the tickers of the companies the question is about,
+        from: {", ".join(TICKERS)}. Use an empty list if no company is named.
+
         Question: {question}
 
         Return your response as valid JSON.
         Example:
         {{
             "route": "kb",
-            "section": "Item 3"
+            "section": "Item 3",
+            "tickers": ["AAPL"]
         }}
     ''')
     
-    print("[ROUTER]", decision.route)
-    
+    # Companies named in the question win; the UI picker is only used when none are named
+    named = [t for t in decision.tickers if t in TICKERS]
+    tickers = named or state["tickers"]
+
+    print("[ROUTER]", decision.route, decision.section, tickers, "\n")
+
     return {
         "current_query": question,
         "source_used": decision.route,
         "section": decision.section,
+        "tickers": tickers
     }
 
-def route_after_router(state: AgentState) -> Literal["retrieve_kb", "direct_answer"]:
-    if state["source_used"] == "kb":
-        return "retrieve_kb"
-    return "direct_answer"
+def route_after_router(state: AgentState) -> Literal["retrieve_kb", "ask_which_company", "direct_answer"]:
+    if state["source_used"] != "kb":
+        return "direct_answer"
+    if not state["tickers"]:
+        return "ask_which_company"
+    return "retrieve_kb"
 
 # -- NODE 2: Retrieve from KB Docs --
 
 def retrieve_kb(state: AgentState):
     query = state["current_query"]
     section = state["section"] if state["retry_count"] == 0 else "any"
-    docs = get_retriever(section=section).invoke(query)
+    k = 8 if len(state["tickers"]) == 1 else 4
 
+    docs = []
+    for ticker in state["tickers"]:
+        docs += get_retriever(ticker=ticker, section=section, k=k).invoke(query)
+
+    print("[KB Retriever] Tickers:", state["tickers"])
     print("[KB Retriever] Section:", section)
 
     print("[KB Retriever] Query:", query)
-    print(f"[KB Retriever] Retrieved: {len(docs)} chunks")
+    print(f"[KB Retriever] Retrieved: {len(docs)} chunks\n")
 
     return {"kb_docs": docs}
 
@@ -120,11 +142,12 @@ def grade_kb_evidence(state: AgentState):
         return "weak" if it cannot answer or is incomplete.
 
         return your response as valid JSON.
+
         Example:
         {{"grade": "good"}}
     ''')
 
-    print("[KB Grader] Grade:", grade.grade)
+    print("[KB Grader] Grade:", grade.grade, "\n")
 
     return {"kb_grade": grade.grade}
 
@@ -133,7 +156,7 @@ def decide_after_kb_grader(state: AgentState) -> Literal["generate_from_kb", "se
         return "generate_from_kb"
     return "search_web"
 
-# -- NODE 4: Tavilly Web Search --
+# -- NODE 4: Tavily Web Search --
 
 def search_web(state: AgentState):
     query = state["current_query"]
@@ -160,14 +183,14 @@ def search_web(state: AgentState):
     else:
         web_text = str(result)
 
-    print("[Tavilly Search] Result characters:", len(web_text))
+    print("[Tavily Search] Result characters:", len(web_text), "\n")
 
     return {
         "web_results" : web_text,
         "source_used" : "web",
     }
 
-# -- NODE 5: Grade Web Evidence --
+# -- NODE 5: Grade Web Retrieved Evidence --
 web_grader_llm = llm.with_structured_output(EvidenceGrade, method="json_mode")
 
 def grade_web_evidence(state: AgentState):
@@ -188,11 +211,12 @@ def grade_web_evidence(state: AgentState):
     Return "weak" if it cannot answer or is incomplete.
 
     Return your answer as a valid JSON.
+
     Example: 
     {{"grade": "good"}}
     ''')
 
-    print("[Web Grader]", grade.grade)
+    print("[Web Grader]", grade.grade, "\n")
 
     return {"web_grade": grade.grade}
 
@@ -226,7 +250,7 @@ def rewrite_query(state: AgentState):
     {question}
     ''').content.strip()
 
-    print("[Rewriter]", rewritten)
+    print("[Rewriter]", rewritten, "\n")
 
     return {
         "current_query": rewritten,
@@ -267,7 +291,7 @@ def generate_from_kb(state: AgentState):
     return {
         "answer": answer,
         "source_used": "private_kb"
-        }
+    }
 
 # -- NODE 8: Generate from Web Search --
 
@@ -306,6 +330,9 @@ def direct_answer(state: AgentState):
     Respond briefly and naturally
     Do not give buy/sell/hold advice or state company facts or numbers.
 
+    Prompt back to user and mention that your an Agentic AI designed for SEC-10K research. Direct the user back to this topic.
+    Do this only when the user is going off track, stick to the purpose.
+
     Message:
     {question}
     ''').content
@@ -313,6 +340,12 @@ def direct_answer(state: AgentState):
     return {
         "answer": answer,
         "source_used": "direct"
+    }
+
+def ask_which_company(state: AgentState):
+    return {
+        "answer": f"Which company do you mean? I have: {', '.join(TICKERS)}.",
+        "source_used": "clarify",
     }
 
 # -- NODE 10: Insufficient Evidence answer --
@@ -351,6 +384,7 @@ workflow.add_conditional_edges(
     route_after_router,
     {
         "retrieve_kb": "retrieve_kb",
+        "ask_which_company": "ask_which_company",
         "direct_answer": "direct_answer",
     },
 )
@@ -378,19 +412,20 @@ workflow.add_conditional_edges(
     },
 )
 
+workflow.add_node("ask_which_company", ask_which_company)
+
 workflow.add_edge("rewrite_query", "retrieve_kb")
 workflow.add_edge("generate_from_kb", END)
 workflow.add_edge("generate_from_web", END)
 workflow.add_edge("direct_answer", END)
+workflow.add_edge("ask_which_company", END)
 workflow.add_edge("answer_insufficient", END)
 
 app = workflow.compile()
 
-print("Agentic RAG graph compiled.")
-
 # -- RUN --
 
-def ask_agent(question: str):
+def ask_agent(question: str, tickers: list[str]):
     initial_state = {
         "question": question,
         "current_query": question,
@@ -402,6 +437,7 @@ def ask_agent(question: str):
         "source_used": "",
         "retry_count": 0,
         "section": "any",
+        "tickers": tickers or [],
     }
 
     result = app.invoke(initial_state)

@@ -1,16 +1,14 @@
 import time
-import os
 
 from edgar import Company
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
-from pinecone import Pinecone, ServerlessSpec
+from pinecone import ServerlessSpec
 from langchain_pinecone import PineconeVectorStore
 
 
-from app.components import llm
-from app.config import CHUNK_SIZE, CHUNK_OVERLAP, EMBEDDING_MODEL, INDEX_NAME, TICKERS, NAMESPACE
+from app.components import llm, embedding_model, pc
+from app.config import CHUNK_SIZE, CHUNK_OVERLAP, INDEX_NAME, TICKERS, NAMESPACE
 
 # ---
 
@@ -21,15 +19,6 @@ splitter = RecursiveCharacterTextSplitter(
     chunk_overlap=CHUNK_OVERLAP,
     add_start_index=True
 )
-
-# Create embedding model for the chunks
-embedding_model = HuggingFaceEmbeddings(
-    model_name=EMBEDDING_MODEL,
-    encode_kwargs={"normalize_embeddings": True},  # unit-length vectors for cosine similarity
-)
-
-# Create the Pinnecone vector store from the chunks and embeddings
-pc = Pinecone(api_key=os.getenv("PINECONE_API_KEY"))
 
 # Create the index if it doesn't exist
 existing_indexes = [index_info["name"] for index_info in pc.list_indexes()]
