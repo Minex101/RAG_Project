@@ -23,7 +23,7 @@ llm = ChatGroq(
     temperature=LLM_TEMPERATURE,
     reasoning_effort="low",   # think less, so there is room to answer
     max_tokens=3000,          # limit for thinking + answer
-    max_retries=5,            # retry on 429 errors
+    max_retries=5,
 )
 
 # ---

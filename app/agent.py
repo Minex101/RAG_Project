@@ -163,7 +163,7 @@ def widen_search(state: AgentState):
     print("[Widen Search] Section", state["section"], "was weak, searching all sections\n")
     return {"section": "any"}
 
-# -- NODE 4: Tavily Web Search --
+# -- NODE 5: Tavily Web Search --
 
 def search_web(state: AgentState):
     query = state["current_query"]
@@ -197,7 +197,7 @@ def search_web(state: AgentState):
         "source_used" : "web",
     }
 
-# -- NODE 5: Grade Web Retrieved Evidence --
+# -- NODE 6: Grade Web Retrieved Evidence --
 web_grader_llm = llm.with_structured_output(EvidenceGrade, method="json_mode")
 
 def grade_web_evidence(state: AgentState):
@@ -238,7 +238,7 @@ def decide_after_web_grade(state: AgentState) -> Literal["generate_from_web", "r
 
     return "answer_insufficient"
 
-# -- NODE 6: Rewrite the Query --
+# -- NODE 7: Rewrite the Query --
 
 def rewrite_query(state: AgentState):
     question = state["question"]
@@ -264,7 +264,7 @@ def rewrite_query(state: AgentState):
         "retry_count": retry_count
     }
 
-# -- NODE 7: Generate from private KB --
+# -- NODE 8: Generate from private KB --
 
 def generate_from_kb(state: AgentState):
     question = state["question"]
@@ -300,7 +300,7 @@ def generate_from_kb(state: AgentState):
         "source_used": "private_kb"
     }
 
-# -- NODE 8: Generate from Web Search --
+# -- NODE 9: Generate from Web Search --
 
 def generate_from_web(state: AgentState):
     question = state["question"]
@@ -312,6 +312,8 @@ def generate_from_web(state: AgentState):
 
         Rules:
         - Start by saying this answer comes from web search, not the SEC filing.
+        - Mention that web search is less reliable than the SEC filing, and that the user should verify the information.
+        - Answer using ONLY the web search results below.
         - Use ONLY the context below. Do not invent facts or numbers.
         - Include the URL for each claim.
         - Do not give buy/sell/hold advice.
@@ -328,7 +330,7 @@ def generate_from_web(state: AgentState):
         "source_used": "web_search" 
     }
 
-# -- NODE 9: Direct Answer
+# -- NODE 10: Direct Answer
 
 def direct_answer(state: AgentState):
     question = state["question"]
@@ -355,7 +357,7 @@ def ask_which_company(state: AgentState):
         "source_used": "clarify",
     }
 
-# -- NODE 10: Insufficient Evidence answer --
+# -- NODE 11: Insufficient Evidence answer --
 
 def answer_insufficient(state: AgentState):
     answer = (

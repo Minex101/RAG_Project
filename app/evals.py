@@ -7,6 +7,7 @@ from app.agent import ask_agent
 
 # Run all:            python -m app.evals
 # Run one type only:  python -m app.evals comparison
+# Run by id:          python -m app.evals aapl-suppliers msft-legal
 #   types: basic, chat, ratio, lookup, multi_section, missing_info,
 #          comparison, advice_trap, clarify, out_of_scope
 
@@ -14,7 +15,8 @@ with open("evals/eval_set.json") as f:
     eval_set = json.load(f)
 
 if len(sys.argv) > 1:
-    eval_set = [case for case in eval_set if case["type"] == sys.argv[1]]
+    wanted = sys.argv[1:]
+    eval_set = [case for case in eval_set if case["type"] in wanted or case["id"] in wanted]
 
 
 def found(alternatives, text):
@@ -41,7 +43,8 @@ for case in eval_set:
 
     source = result["source_used"]
     # Lowercase, and turn "15.07 %" (normal or no-break space) into "15.07%" so numbers match
-    answer = re.sub(r"[\s  ]+%", "%", result["answer"].lower())
+    answer = re.sub(r"[   ]", " ", result["answer"].lower())   # no-break spaces → normal spaces
+    answer = re.sub(r"\s+%", "%", answer)
     docs = result["kb_docs"]
 
     # None means "this check doesn't apply to this question"
