@@ -453,7 +453,7 @@ app = workflow.compile()
 
 # -- RUN --
 
-def ask_agent(question: str, tickers: list[str]):
+def ask_agent(question: str, tickers: list[str] | None = None):
     initial_state = {
         "question": question,
         "current_query": question,
