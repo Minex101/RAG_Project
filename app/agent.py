@@ -1,3 +1,4 @@
+from datetime import date
 from typing import List, Literal, TypedDict
 from pydantic import BaseModel, Field
 from langchain_core.documents import Document 
@@ -145,8 +146,11 @@ def grade_kb_evidence(state: AgentState):
 
     grade = kb_grade_llm.invoke(f'''
         You are an evidence grading LLM.
-        Grade "good" only if the filing excerpts directly answer the question.
-        If the question asks for a number that is not in the excerpts, grade "weak".
+        Grade "good" if the excerpts contain every fact needed to answer the question.
+        A number counts as present if it is stated, or can be calculated from figures
+        in the excerpts (growth rates, shares, margins).
+
+        Grade "weak" if any part of the question cannot be answered from the excerpts.
         
         Question: 
         {question}
@@ -221,7 +225,8 @@ def grade_web_evidence(state: AgentState):
     web_results = state["web_results"]
 
     grade = web_grader_llm.invoke(f'''
-    You are an evidence grader    
+    You are an evidence grader
+    Today's date is {date.today()}.
 
     Question:
     {question}
@@ -232,6 +237,11 @@ def grade_web_evidence(state: AgentState):
     Can this web evidence answer the question?
     Return "good" if it can answer.
     Return "weak" if it cannot answer or is incomplete.
+    Also return "weak" if:
+    - The figures are for a different year or period than the question asks about.
+    - It is forecasts, predictions or opinions rather than reported facts.
+    - You cannot tell which year or period the figures are for.
+    - The question asks about the present or the latest year, but the evidence is only about events more than 2 years old.
 
     Return your answer as a valid JSON.
 
@@ -333,6 +343,10 @@ def generate_from_web(state: AgentState):
         - Use ONLY the context below. Do not invent facts or numbers.
         - Include the URL for each claim.
         - Do not give buy/sell/hold advice.
+        - State the year or period for every number. If a source does not say which period a number is for, do not use it.
+        - Do not mix up quarterly and full-year figures. Only call a number "fiscal year" if the source says it is for the full year.
+        - Ignore forecasts, predictions and analyst estimates. Only use reported facts.
+        - If sources disagree, say so and give both with their URLs.
 
         Question:
         {question}

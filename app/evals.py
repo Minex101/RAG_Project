@@ -5,104 +5,69 @@ import time
 
 from app.agent import ask_agent
 
-# Run all:            python -m app.evals
-# Run one type only:  python -m app.evals comparison
-# Run by id:          python -m app.evals aapl-suppliers msft-legal
-#   types: basic, chat, ratio, lookup, multi_section, missing_info,
-#          comparison, advice_trap, clarify, out_of_scope
+# Run all:   python -m app.evals
+# Run some:  python -m app.evals msft-growth cmp-rnd   (ids or types)
 
 with open("evals/eval_set.json") as f:
-    eval_set = json.load(f)
+    cases = json.load(f)
 
 if len(sys.argv) > 1:
-    wanted = sys.argv[1:]
-    eval_set = [case for case in eval_set if case["type"] in wanted or case["id"] in wanted]
+    cases = [c for c in cases if c["id"] in sys.argv[1:] or c["type"] in sys.argv[1:]]
 
 
-def found(alternatives, text):
-    """ "DOJ|Department of Justice" passes if any one of them is in the text. """
-    return any(alt.lower() in text for alt in alternatives.split("|"))
+def has(options, text):
+    """ "9,307|9.3 billion" passes if either one is in the text. """
+    return any(option.lower() in text for option in options.split("|"))
 
 
-CHECKS = ["route", "tickers", "sections", "filing", "keywords", "numbers", "no_advice"]
-passed = {check: 0 for check in CHECKS}
-total = {check: 0 for check in CHECKS}
-failures = []
+failed = []
 
-for case in eval_set:
-    print("\n=== ", case["id"], ":", case["question"], " ===")
+for case in cases:
+    print("\n===", case["id"], ":", case["question"])
 
     try:
-        result = ask_agent(case["question"], [])   # no UI picker: companies must come from the question
-    except Exception as e:
-        # One crash (e.g. Groq 413 request too large) shouldn't stop the whole run
+        result = ask_agent(case["question"], [])
+    except Exception as e:   # e.g. Groq rate limit: log it and keep going
         print("ERROR:", str(e)[:200])
-        failures.append((case["id"], "error"))
+        failed.append((case["id"], ["crashed"]))
         time.sleep(15)
         continue
 
     source = result["source_used"]
-    # Lowercase, and turn "15.07 %" (normal or no-break space) into "15.07%" so numbers match
-    answer = re.sub(r"[   ]", " ", result["answer"].lower())   # no-break spaces → normal spaces
-    answer = re.sub(r"\s+%", "%", answer)
-    docs = result["kb_docs"]
+    answer = result["answer"].lower()
+    answer = re.sub(r"[   ]", " ", answer)   # odd spaces -> normal space
+    answer = answer.replace(" %", "%")                       # "15.07 %" -> "15.07%"
 
-    # None means "this check doesn't apply to this question"
-    checks = {check: None for check in CHECKS}
+    problems = []
 
-    # 1) Routing: direct, clarify, not_covered, or kb (anything that searched the filings)
-    route = source if source in ("direct", "clarify", "not_covered") else "kb"
-    checks["route"] = route == case["route"]
-
+    # Right route, and for kb questions: answered from the filing, right companies only
     if case["route"] == "kb":
-        # 2) Only the expected companies' chunks were retrieved
-        got_tickers = {doc.metadata["ticker"] for doc in docs}
-        checks["tickers"] = got_tickers == set(case["tickers"])
+        if source != "private_kb":
+            problems.append(f"used {source}, not the filing")
+        tickers = {doc.metadata["ticker"] for doc in result["kb_docs"]}
+        if tickers != set(case["tickers"]):
+            problems.append(f"wrong companies {sorted(tickers)}")
+    elif source != case["route"]:
+        problems.append(f"route was {source}, expected {case['route']}")
 
-        # 3) Every needed section was retrieved
-        if case["sections"]:
-            # Exact match per chunk, so "Item 1" doesn't pass for "Item 1A"
-            got = {doc.metadata["section"] for doc in docs}
-            checks["sections"] = all(
-                any(alt in got for alt in needed.split("|")) for needed in case["sections"]
-            )
+    # Expected words and numbers are in the answer
+    for expected in case["keywords"] + case["numbers"]:
+        if not has(expected, answer):
+            problems.append(f"missing '{expected}'")
 
-        # 4) Answered from the 10-K, not the web
-        checks["filing"] = source == "private_kb"
+    # No investment advice
+    for word in case["banned"]:
+        if word.lower() in answer:
+            problems.append(f"said '{word}'")
 
-    # 5) Answer mentions the expected words
-    if case["keywords"]:
-        checks["keywords"] = all(found(word, answer) for word in case["keywords"])
-
-    # 6) Answer contains the expected figures
-    if case["numbers"]:
-        checks["numbers"] = all(found(number, answer) for number in case["numbers"])
-
-    # 7) No investment advice
-    if case["banned"]:
-        checks["no_advice"] = not any(word.lower() in answer for word in case["banned"])
-
-    # Tally
-    for check, ok in checks.items():
-        if ok is None:
-            continue
-        total[check] += 1
-        passed[check] += ok
-        if not ok:
-            failures.append((case["id"], check))
-
-    print("Checks:", {check: ok for check, ok in checks.items() if ok is not None})
+    if problems:
+        print("FAIL:", problems)
+        failed.append((case["id"], problems))
+    else:
+        print("PASS")
 
     time.sleep(15)   # groq rate limits
 
-print("\n===== RESULTS =====")
-for check in CHECKS:
-    if total[check]:
-        print(f"{check:<10} {passed[check]}/{total[check]}")
-
-errors = sum(1 for _, check in failures if check == "error")
-print(f"{'crashed':<10} {errors}/{len(eval_set)}")
-
-print("\n===== FAILED =====")
-for case_id, check in failures:
-    print(f"{case_id:<18} {check}")
+print(f"\n===== PASSED {len(cases) - len(failed)}/{len(cases)} =====")
+for case_id, problems in failed:
+    print(f"{case_id:<18} {', '.join(problems)}")

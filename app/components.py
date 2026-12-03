@@ -32,8 +32,13 @@ llm = ChatGroq(
 web_search = TavilySearch(
     max_results=5,
     topic = "general",
-    include_answer = True,
+    include_answer = False,
     include_raw_content = False,
+    include_domains = [           # only trusted sources
+        "sec.gov", "justice.gov", "ftc.gov", "europa.eu",
+        "apple.com", "microsoft.com", "nvidia.com",
+        "reuters.com", "bloomberg.com", "cnbc.com", "ft.com", "wsj.com", "apnews.com",
+    ]
 )
 
 print ("\n-- Tavily Websearch --")
