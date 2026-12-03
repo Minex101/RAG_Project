@@ -68,8 +68,10 @@ def route_question(state: AgentState):
         - "Item 7A": interest rate and currency risk
         - "any": unclear, or covers more than 3 sections (use it alone)
 
-        Also list the tickers of the companies the question is about,
-        from: {", ".join(TICKERS)}. Use an empty list if no company is named.
+        Also list the stock tickers of every company the question names, including
+        companies not in this list: {", ".join(TICKERS)}.
+        Always use tickers (e.g. AAPL, AMD, TSLA), not company names.
+        Use an empty list if no company is named.
 
         Question: {question}
 
@@ -86,9 +88,16 @@ def route_question(state: AgentState):
     sections = list(dict.fromkeys(decision.sections))[:MAX_SECTIONS]
     if not sections or "any" in sections:
         sections = ["any"]
+
+    not_covered = [t.upper() for t in decision.tickers if t.upper() not in TICKERS]
+    if not_covered:
+        return {
+            "answer": f"I don't cover {', '.join(not_covered)}. I only have 10-K filings for {', '.join(TICKERS)}.",
+            "source_used": "not_covered",
+        }
     
     # Companies named in the question win; the UI picker is only used when none are named
-    named = [t for t in decision.tickers if t in TICKERS]
+    named = [t.upper() for t in decision.tickers if t.upper() in TICKERS]
     tickers = named or state["tickers"]
 
     print("[ROUTER]", decision.route, sections, tickers, "\n")
@@ -100,7 +109,9 @@ def route_question(state: AgentState):
         "tickers": tickers
     }
 
-def route_after_router(state: AgentState) -> Literal["retrieve_kb", "ask_which_company", "direct_answer"]:
+def route_after_router(state: AgentState) -> Literal["retrieve_kb", "ask_which_company", "direct_answer", "end"]:
+    if state["source_used"] == "not_covered":
+        return "end"
     if state["source_used"] != "kb":
         return "direct_answer"
     if not state["tickers"]:
@@ -426,6 +437,7 @@ workflow.add_conditional_edges(
         "retrieve_kb": "retrieve_kb",
         "ask_which_company": "ask_which_company",
         "direct_answer": "direct_answer",
+        "end": END,
     },
 )
 
