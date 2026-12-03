@@ -9,12 +9,16 @@ from app.config import TICKERS
 # --
 
 
+Section = Literal["Item 1", "Item 1A", "Item 1C", "Item 2", "Item 3",
+                  "Item 5", "Item 7", "Item 7A", "Item 8", "any"]
+
+MAX_SECTIONS = 3
+
 class RouteDecision(BaseModel):
     route: Literal["kb", "direct"] = Field(
         description="Use kb for company or SEC filing questions; direct for greeting/simple chat."
         )
-    section: Literal["Item 1", "Item 1A", "Item 1C", "Item 2", "Item 3",
-                     "Item 5", "Item 7", "Item 7A", "Item 8", "any"] = "any"
+    sections: List[Section] = ["any"]   # 1 to 3 sections to search
     tickers: List[str] = []
 
 class EvidenceGrade(BaseModel):
@@ -33,7 +37,7 @@ class AgentState(TypedDict):
     answer: str
     source_used: str
     retry_count: int
-    section: str
+    sections: List[str]
     
 
 # -- Nodes --
@@ -48,7 +52,10 @@ def route_question(state: AgentState):
         risk factors, competition, results, revenue, margins, outlook or anything in its SEC 10-K filing.
         Route to "direct" only for greetings or simple chat.
 
-        Also choose the section to search:
+        Also choose the sections to search. Usually pick one.
+        Pick 2 or 3 only when the question needs different kinds of information,
+        e.g. figures (Item 8) and the reasons behind them (Item 7), or a risk (Item 1A)
+        and what actually happened (Item 7).
         - "Item 1": business, products, services, competitors
         - "Item 1A": risk factors, including any question about risks, threats or how something could hurt the company
         - "Item 1C": cybersecurity
@@ -58,7 +65,7 @@ def route_question(state: AgentState):
         - "Item 7": why results changed, segment and product sales, outlook
         - "Item 8": exact figures such as total revenue, net income, EPS, cash, debt, assets, cash flow
         - "Item 7A": interest rate and currency risk
-        - "any": unclear, or covers several sections
+        - "any": unclear, or covers more than 3 sections (use it alone)
 
         Also list the tickers of the companies the question is about,
         from: {", ".join(TICKERS)}. Use an empty list if no company is named.
@@ -69,21 +76,26 @@ def route_question(state: AgentState):
         Example:
         {{
             "route": "kb",
-            "section": "Item 3",
+            "sections": ["Item 8", "Item 7"],
             "tickers": ["AAPL"]
         }}
     ''')
+
+    # Clean up the sections: no duplicates, at most 3, and "any" only on its own
+    sections = list(dict.fromkeys(decision.sections))[:MAX_SECTIONS]
+    if not sections or "any" in sections:
+        sections = ["any"]
     
     # Companies named in the question win; the UI picker is only used when none are named
     named = [t for t in decision.tickers if t in TICKERS]
     tickers = named or state["tickers"]
 
-    print("[ROUTER]", decision.route, decision.section, tickers, "\n")
+    print("[ROUTER]", decision.route, sections, tickers, "\n")
 
     return {
         "current_query": question,
         "source_used": decision.route,
-        "section": decision.section,
+        "sections": sections,
         "tickers": tickers
     }
 
@@ -98,15 +110,19 @@ def route_after_router(state: AgentState) -> Literal["retrieve_kb", "ask_which_c
 
 def retrieve_kb(state: AgentState):
     query = state["current_query"]
-    section = state["section"] if state["retry_count"] == 0 else "any"
-    k = 8 if len(state["tickers"]) == 1 else 4
+    sections = state["sections"] if state["retry_count"] == 0 else ["any"]
+
+    # Keep about 8 chunks in total, split across every company x section search
+    searches = len(state["tickers"]) * len(sections)
+    k = max(1, 8 // searches)
 
     docs = []
     for ticker in state["tickers"]:
-        docs += get_retriever(ticker=ticker, section=section, k=k).invoke(query)
+        for section in sections:
+            docs += get_retriever(ticker=ticker, section=section, k=k).invoke(query)
 
     print("[KB Retriever] Tickers:", state["tickers"])
-    print("[KB Retriever] Section:", section)
+    print("[KB Retriever] Sections:", sections, f"(k={k} each)")
 
     print("[KB Retriever] Query:", query)
     print(f"[KB Retriever] Retrieved: {len(docs)} chunks\n")
@@ -154,14 +170,14 @@ def grade_kb_evidence(state: AgentState):
 def decide_after_kb_grader(state: AgentState) -> Literal["generate_from_kb", "widen_search", "search_web"]:
     if state["kb_grade"] == "good":
         return "generate_from_kb"
-    if state["section"] != "any": # try searching all the sections
+    if state["sections"] != ["any"]: # try searching all the sections
         return "widen_search"
     return "search_web"
 
 # -- NODE 4: Widen Search --
 def widen_search(state: AgentState):
-    print("[Widen Search] Section", state["section"], "was weak, searching all sections\n")
-    return {"section": "any"}
+    print("[Widen Search] Sections", state["sections"], "were weak, searching all sections\n")
+    return {"sections": ["any"]}
 
 # -- NODE 5: Tavily Web Search --
 
@@ -448,7 +464,7 @@ def ask_agent(question: str, tickers: list[str]):
         "answer": "",
         "source_used": "",
         "retry_count": 0,
-        "section": "any",
+        "sections": ["any"],
         "tickers": tickers or [],
     }
 
