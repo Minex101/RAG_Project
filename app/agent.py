@@ -47,42 +47,46 @@ router_llm = llm.with_structured_output(RouteDecision, method="json_mode")
 
 def route_question(state: AgentState):
     question = state["question"]
-    decision = router_llm.invoke(f'''
-        You are a routing LLM. 
-        Route to "kb" if the question is about a company's business, products, segments,
-        risk factors, competition, results, revenue, margins, outlook or anything in its SEC 10-K filing.
-        Route to "direct" only for greetings or simple chat.
+    try:
+        decision = router_llm.invoke(f'''
+            You are a routing LLM. 
+            Route to "kb" if the question is about a company's business, products, segments,
+            risk factors, competition, results, revenue, margins, outlook or anything in its SEC 10-K filing.
+            Route to "direct" only for greetings or simple chat.
 
-        Also choose the sections to search. Usually pick one.
-        Pick 2 or 3 only when the question needs different kinds of information,
-        e.g. figures (Item 8) and the reasons behind them (Item 7), or a risk (Item 1A)
-        and what actually happened (Item 7).
-        - "Item 1": business, products, services, competitors
-        - "Item 1A": risk factors, including any question about risks, threats or how something could hurt the company
-        - "Item 1C": cybersecurity
-        - "Item 2": properties
-        - "Item 3": lawsuits and legal proceedings
-        - "Item 5": dividends, buybacks, stock
-        - "Item 7": why results changed, segment and product sales, outlook
-        - "Item 8": exact figures such as total revenue, net income, EPS, cash, debt, assets, cash flow
-        - "Item 7A": interest rate and currency risk
-        - "any": unclear, or covers more than 3 sections (use it alone)
+            Also choose the sections to search. Usually pick one.
+            Pick 2 or 3 only when the question needs different kinds of information,
+            e.g. figures (Item 8) and the reasons behind them (Item 7), or a risk (Item 1A)
+            and what actually happened (Item 7).
+            - "Item 1": business, products, services, competitors
+            - "Item 1A": risk factors, including any question about risks, threats or how something could hurt the company
+            - "Item 1C": cybersecurity
+            - "Item 2": properties
+            - "Item 3": lawsuits and legal proceedings
+            - "Item 5": dividends, buybacks, stock
+            - "Item 7": why results changed, segment and product sales, outlook
+            - "Item 8": exact figures such as total revenue, net income, EPS, cash, debt, assets, cash flow
+            - "Item 7A": interest rate and currency risk
+            - "any": unclear, or covers more than 3 sections (use it alone)
 
-        Also list the stock tickers of every company the question names, including
-        companies not in this list: {", ".join(TICKERS)}.
-        Always use tickers (e.g. AAPL, AMD, TSLA), not company names.
-        Use an empty list if no company is named.
+            Also list the stock tickers of every company the question names, including
+            companies not in this list: {", ".join(TICKERS)}.
+            Always use tickers (e.g. AAPL, AMD, TSLA), not company names.
+            Use an empty list if no company is named.
 
-        Question: {question}
+            Question: {question}
 
-        Return your response as valid JSON.
-        Example:
-        {{
-            "route": "kb",
-            "sections": ["Item 8", "Item 7"],
-            "tickers": ["AAPL"]
-        }}
-    ''')
+            Return your response as valid JSON.
+            Example:
+            {{
+                "route": "kb",
+                "sections": ["Item 8", "Item 7"],
+                "tickers": ["AAPL"]
+            }}
+        ''')
+    except Exception as e:
+        print("[ROUTER] failed, searching everything:", str(e)[:100])
+        decision = RouteDecision(route="kb", sections=["any"], tickers=[])
 
     # Clean up the sections: no duplicates, at most 3, and "any" only on its own
     sections = list(dict.fromkeys(decision.sections))[:MAX_SECTIONS]
@@ -169,9 +173,6 @@ def grade_kb_evidence(state: AgentState):
         Private KB Evidence:
         {context}
 
-        Can the evidence answer the question? Grade as "good" if it can answer.
-        return "weak" if it cannot answer or is incomplete.
-
         return your response as valid JSON.
 
         Example:
@@ -204,18 +205,15 @@ def search_web(state: AgentState):
     result = web_search.invoke({"query": query})
 
     if isinstance(result, dict):
-        answer = result.get("answer", "")
         results = result.get("results", [])
         lines = []
-        if answer:
-            lines.append(f"Tavily answer: {answer}")
 
         for item in results:
             title = item.get("title", "")
             url = item.get("url", "")
             content = item.get("content", "")
             lines.append(f"Title: {title}\nURL: {url}\nContent: {content}")
-
+            
         web_text = "\n\n".join(lines) if lines else str(result)
 
     else:
@@ -318,7 +316,7 @@ def generate_from_kb(state: AgentState):
     Answer using ONLY the SEC filing excerpts below.
 
     Rules:
-    - Do not invent facts or numbers. Only quote numbers that appear in the excerpts.
+    - Do not invent facts or numbers. Use numbers from the excerpts, or calculate growth rates, shares and margins from them and show the calculation.
     - Cite each claim using the ticker and section in the excerpt header, e.g. (TICKER 10-K, Item 1A).
     - If the excerpts only partly answer, say what is missing.
     - Do not give buy/sell/hold advice.
@@ -350,7 +348,6 @@ def generate_from_web(state: AgentState):
         Rules:
         - Start by saying this answer comes from web search, not the SEC filing.
         - Mention that web search is less reliable than the SEC filing, and that the user should verify the information.
-        - Answer using ONLY the web search results below.
         - Use ONLY the context below. Do not invent facts or numbers.
         - Include the URL for each claim.
         - Do not give buy/sell/hold advice.
@@ -404,7 +401,6 @@ def answer_insufficient(state: AgentState):
     answer = (
         "I could not find enough reliable evidence in the private knowledge base "
         "or the web search results to answer this confidently. "
-        "Please provide more specific documents or rephrase the question."
     )
 
     return {
