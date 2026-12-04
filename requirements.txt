@@ -11,3 +11,4 @@ pinecone
 beautifulsoup4
 python-dotenv
 edgartools
+streamlit

@@ -1,45 +1,73 @@
 import json
+import re
+import sys
 import time
 
 from app.agent import ask_agent
 
+# Run all:   python -m app.evals
+# Run some:  python -m app.evals msft-growth cmp-rnd   (ids or types)
+
 with open("evals/eval_set.json") as f:
-    eval_set = json.load(f)
+    cases = json.load(f)
 
-route_score = 0
-section_score = 0
-keyword_score = 0
-kb_total = 0   # questions that need the filing
+if len(sys.argv) > 1:
+    cases = [c for c in cases if c["id"] in sys.argv[1:] or c["type"] in sys.argv[1:]]
 
-for case in eval_set:
-    print("\n=== ", case["question"], " ===")
 
-    result = ask_agent(case["question"])
+def has(options, text):
+    """ "9,307|9.3 billion" passes if either one is in the text. """
+    return any(option.lower() in text for option in options.split("|"))
 
-    # 1) Routing: did it go to kb or direct correctly?
-    route = "direct" if result["source_used"] == "direct" else "kb"
-    route_ok = route == case["route"]
-    route_score += route_ok
-    print("Route correct:", route_ok)
 
+failed = []
+
+for case in cases:
+    print("\n===", case["id"], ":", case["question"])
+
+    try:
+        result = ask_agent(case["question"], [])
+    except Exception as e:   # e.g. Groq rate limit: log it and keep going
+        print("ERROR:", str(e)[:200])
+        failed.append((case["id"], ["crashed"]))
+        time.sleep(15)
+        continue
+
+    source = result["source_used"]
+    answer = result["answer"].lower()
+    answer = re.sub(r"[   ]", " ", answer)   # odd spaces -> normal space
+    answer = answer.replace(" %", "%")                       # "15.07 %" -> "15.07%"
+
+    problems = []
+
+    # Right route, and for kb questions: answered from the filing, right companies only
     if case["route"] == "kb":
-        kb_total += 1
+        if source != "private_kb":
+            problems.append(f"used {source}, not the filing")
+        tickers = {doc.metadata["ticker"] for doc in result["kb_docs"]}
+        if tickers != set(case["tickers"]):
+            problems.append(f"wrong companies {sorted(tickers)}")
+    elif source != case["route"]:
+        problems.append(f"route was {source}, expected {case['route']}")
 
-        # 2) Retrieval: did we get chunks from the right section?
-        sections = [doc.metadata["section"] for doc in result["kb_docs"]]
-        section_ok = case["section"] in sections
-        section_score += section_ok
-        print("Section correct:", section_ok)
+    # Expected words and numbers are in the answer
+    for expected in case["keywords"] + case["numbers"]:
+        if not has(expected, answer):
+            problems.append(f"missing '{expected}'")
 
-        # 3) Answer: does it contain the keywords?
-        answer = result["answer"].lower()
-        keywords_ok = all(word.lower() in answer for word in case["keywords"])
-        keyword_score += keywords_ok
-        print("Keywords correct:", keywords_ok)
+    # No investment advice
+    for word in case["banned"]:
+        if word.lower() in answer:
+            problems.append(f"said '{word}'")
+
+    if problems:
+        print("FAIL:", problems)
+        failed.append((case["id"], problems))
+    else:
+        print("PASS")
 
     time.sleep(15)   # groq rate limits
 
-print("\n===== RESULTS =====")
-print(f"Routing:  {route_score}/{len(eval_set)}")
-print(f"Section:  {section_score}/{kb_total}")
-print(f"Keywords: {keyword_score}/{kb_total}")
+print(f"\n===== PASSED {len(cases) - len(failed)}/{len(cases)} =====")
+for case_id, problems in failed:
+    print(f"{case_id:<18} {', '.join(problems)}")
